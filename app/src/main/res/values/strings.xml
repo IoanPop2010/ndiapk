@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NDI Monitor</string>
+    <string name="searching">Căutare surse NDI…</string>
+    <string name="refresh">Reîmprospătare</string>
+    <string name="ip_hint">IP manual (ex. 192.168.1.50)</string>
+    <string name="add_ip">Adaugă</string>
+    <string name="manual_ips">IP-uri manuale (scanate direct)</string>
+    <string name="sources">SURSE NDI</string>
+    <string name="invalid_ip">IP invalid</string>
+    <string name="empty">Nicio sursă găsită.\n\nVerifică dacă telefonul e pe aceeași rețea Wi-Fi sau adaugă manual IP-ul calculatorului care trimite NDI.</string>
+    <string name="trademark">NDI® is a registered trademark of Vizrt NDI AB. https://ndi.video</string>
+</resources>
