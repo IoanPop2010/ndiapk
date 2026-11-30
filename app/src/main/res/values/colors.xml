@@ -3,4 +3,5 @@
     <color name="icon_bg">#141821</color>
     <color name="bg">#0F1218</color>
     <color name="accent">#E5484D</color>
+    <color name="camera_icon_bg">#B3262B</color>
 </resources>

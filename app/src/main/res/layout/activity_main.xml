@@ -37,6 +37,14 @@
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/cameraBtn"
+            style="@style/Widget.Material3.Button"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:text="@string/open_camera" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/refreshBtn"
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="wrap_content"

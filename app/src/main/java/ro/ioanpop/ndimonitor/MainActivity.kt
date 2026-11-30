@@ -69,6 +69,9 @@ class MainActivity : AppCompatActivity() {
                 addIp(); true
             } else false
         }
+        findViewById<MaterialButton>(R.id.cameraBtn).setOnClickListener {
+            startActivity(Intent(this, CameraActivity::class.java))
+        }
         findViewById<MaterialButton>(R.id.refreshBtn).setOnClickListener {
             NdiHub.refresh()
             status.text = getString(R.string.searching)

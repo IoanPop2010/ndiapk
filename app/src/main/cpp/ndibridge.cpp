@@ -39,6 +39,19 @@ struct Api {
 };
 
 Api api;
+
+struct SendApi {
+    decltype(&NDIlib_send_create) create = nullptr;
+    decltype(&NDIlib_send_destroy) destroy = nullptr;
+    decltype(&NDIlib_send_send_video_v2) video = nullptr;
+    decltype(&NDIlib_send_send_audio_v2) audio = nullptr;
+    decltype(&NDIlib_send_get_no_connections) connections = nullptr;
+    decltype(&NDIlib_send_get_tally) tally = nullptr;
+    decltype(&NDIlib_send_get_source_name) source_name = nullptr;
+};
+SendApi sapi;
+bool g_send_ready = false;
+
 bool g_ready = false;
 std::string g_error;
 std::mutex g_init_mutex;
@@ -143,6 +156,18 @@ Java_ro_ioanpop_ndimonitor_NdiNative_load(JNIEnv* env, jclass) {
            && sym(h, "NDIlib_recv_free_audio_v2", api.free_audio_v2)
            && sym(h, "NDIlib_recv_free_metadata", api.free_metadata);
     if (!ok) { LOGE("%s", g_error.c_str()); return env->NewStringUTF(g_error.c_str()); }
+    {
+        std::string keep = g_error;
+        g_send_ready = sym(h, "NDIlib_send_create", sapi.create)
+                    && sym(h, "NDIlib_send_destroy", sapi.destroy)
+                    && sym(h, "NDIlib_send_send_video_v2", sapi.video)
+                    && sym(h, "NDIlib_send_send_audio_v2", sapi.audio)
+                    && sym(h, "NDIlib_send_get_no_connections", sapi.connections)
+                    && sym(h, "NDIlib_send_get_tally", sapi.tally)
+                    && sym(h, "NDIlib_send_get_source_name", sapi.source_name);
+        if (!g_send_ready) LOGE("send API unavailable: %s", g_error.c_str());
+        g_error = keep;
+    }
     if (!api.initialize()) {
         g_error = "NDIlib_initialize a eșuat (CPU nesuportat?)";
         return env->NewStringUTF(g_error.c_str());
@@ -308,6 +333,154 @@ Java_ro_ioanpop_ndimonitor_NdiNative_recvCapture(JNIEnv* env, jclass, jlong h, j
         env->SetIntArrayRegion(jInfo, 6, 6, info + 6);
     }
     return (jint)t;
+}
+
+// ---------------- Sender ----------------
+
+struct Sender {
+    NDIlib_send_instance_t s = nullptr;
+    std::string name;
+    std::vector<uint8_t> video;
+    std::vector<float> audio;
+};
+
+JNIEXPORT jlong JNICALL
+Java_ro_ioanpop_ndimonitor_NdiNative_sendCreate(JNIEnv* env, jclass, jstring jName) {
+    if (!g_ready || !g_send_ready) return 0;
+    auto* snd = new Sender();
+    const char* c = env->GetStringUTFChars(jName, nullptr);
+    snd->name = c; env->ReleaseStringUTFChars(jName, c);
+    NDIlib_send_create_t cfg;
+    cfg.p_ndi_name = snd->name.c_str();
+    cfg.p_groups = nullptr;
+    cfg.clock_video = false;   // the camera paces frames
+    cfg.clock_audio = false;
+    snd->s = sapi.create(&cfg);
+    LOGI("send_create '%s' -> %p", snd->name.c_str(), snd->s);
+    if (!snd->s) { delete snd; return 0; }
+    return (jlong)(intptr_t)snd;
+}
+
+JNIEXPORT void JNICALL
+Java_ro_ioanpop_ndimonitor_NdiNative_sendDestroy(JNIEnv*, jclass, jlong h) {
+    auto* snd = (Sender*)(intptr_t)h;
+    if (!snd) return;
+    if (snd->s) sapi.destroy(snd->s);
+    delete snd;
+}
+
+JNIEXPORT jstring JNICALL
+Java_ro_ioanpop_ndimonitor_NdiNative_sendSourceName(JNIEnv* env, jclass, jlong h) {
+    auto* snd = (Sender*)(intptr_t)h;
+    if (!snd || !snd->s) return env->NewStringUTF("");
+    const NDIlib_source_t* src = sapi.source_name(snd->s);
+    return env->NewStringUTF(src && src->p_ndi_name ? src->p_ndi_name : "");
+}
+
+JNIEXPORT jint JNICALL
+Java_ro_ioanpop_ndimonitor_NdiNative_sendConnections(JNIEnv*, jclass, jlong h) {
+    auto* snd = (Sender*)(intptr_t)h;
+    if (!snd || !snd->s) return 0;
+    return sapi.connections(snd->s, 0);
+}
+
+// bit0 = program, bit1 = preview
+JNIEXPORT jint JNICALL
+Java_ro_ioanpop_ndimonitor_NdiNative_sendTally(JNIEnv*, jclass, jlong h) {
+    auto* snd = (Sender*)(intptr_t)h;
+    if (!snd || !snd->s) return 0;
+    NDIlib_tally_t t;
+    t.on_program = false; t.on_preview = false;
+    sapi.tally(snd->s, &t, 0);
+    return (t.on_program ? 1 : 0) | (t.on_preview ? 2 : 0);
+}
+
+// YUV_420_888 (CameraX ImageProxy planes) -> NV12, optional 180° rotation.
+JNIEXPORT void JNICALL
+Java_ro_ioanpop_ndimonitor_NdiNative_sendVideoYuv(JNIEnv* env, jclass, jlong h,
+        jobject yBuf, jint yRowStride, jint yPixelStride,
+        jobject uBuf, jobject vBuf, jint uvRowStride, jint uvPixelStride,
+        jint width, jint height, jboolean rotate180, jint frN, jint frD) {
+    auto* snd = (Sender*)(intptr_t)h;
+    if (!snd || !snd->s || width <= 0 || height <= 0) return;
+    const auto* Y = static_cast<const uint8_t*>(env->GetDirectBufferAddress(yBuf));
+    const auto* U = static_cast<const uint8_t*>(env->GetDirectBufferAddress(uBuf));
+    const auto* V = static_cast<const uint8_t*>(env->GetDirectBufferAddress(vBuf));
+    if (!Y || !U || !V) return;
+    const jlong yCap = env->GetDirectBufferCapacity(yBuf);
+    const jlong uCap = env->GetDirectBufferCapacity(uBuf);
+    const jlong vCap = env->GetDirectBufferCapacity(vBuf);
+
+    const int w = width & ~1, hgt = height & ~1;
+    const size_t ySize = (size_t)w * hgt;
+    snd->video.resize(ySize + ySize / 2);
+    uint8_t* dY = snd->video.data();
+    uint8_t* dUV = dY + ySize;
+
+    // Luma
+    for (int y = 0; y < hgt; y++) {
+        const int sy = rotate180 ? (hgt - 1 - y) : y;
+        const uint8_t* srow = Y + (jlong)sy * yRowStride;
+        uint8_t* drow = dY + (size_t)y * w;
+        if (!rotate180 && yPixelStride == 1 && (jlong)sy * yRowStride + w <= yCap) {
+            memcpy(drow, srow, (size_t)w);
+        } else {
+            for (int x = 0; x < w; x++) {
+                const int sx = rotate180 ? (w - 1 - x) : x;
+                const jlong off = (jlong)sy * yRowStride + (jlong)sx * yPixelStride;
+                drow[x] = off < yCap ? Y[off] : 16;
+            }
+        }
+    }
+    // Chroma (interleaved U,V)
+    const int cw = w / 2, ch = hgt / 2;
+    for (int y = 0; y < ch; y++) {
+        const int sy = rotate180 ? (ch - 1 - y) : y;
+        uint8_t* drow = dUV + (size_t)y * w;
+        for (int x = 0; x < cw; x++) {
+            const int sx = rotate180 ? (cw - 1 - x) : x;
+            const jlong off = (jlong)sy * uvRowStride + (jlong)sx * uvPixelStride;
+            drow[2 * x]     = off < uCap ? U[off] : 128;
+            drow[2 * x + 1] = off < vCap ? V[off] : 128;
+        }
+    }
+
+    NDIlib_video_frame_v2_t f;
+    f.xres = w; f.yres = hgt;
+    f.FourCC = NDIlib_FourCC_video_type_NV12;
+    f.frame_rate_N = frN; f.frame_rate_D = frD;
+    f.picture_aspect_ratio = (float)w / (float)hgt;
+    f.frame_format_type = NDIlib_frame_format_type_progressive;
+    f.timecode = NDIlib_send_timecode_synthesize;
+    f.p_data = dY;
+    f.line_stride_in_bytes = w;
+    f.p_metadata = nullptr;
+    sapi.video(snd->s, &f);
+}
+
+// Interleaved float PCM -> planar NDI audio.
+JNIEXPORT void JNICALL
+Java_ro_ioanpop_ndimonitor_NdiNative_sendAudio(JNIEnv* env, jclass, jlong h, jfloatArray jData,
+                                                jint samples, jint channels, jint rate) {
+    auto* snd = (Sender*)(intptr_t)h;
+    if (!snd || !snd->s || samples <= 0 || channels <= 0) return;
+    if (env->GetArrayLength(jData) < samples * channels) return;
+    snd->audio.resize((size_t)samples * channels);
+    float* in = env->GetFloatArrayElements(jData, nullptr);
+    for (int c = 0; c < channels; c++)
+        for (int i = 0; i < samples; i++)
+            snd->audio[(size_t)c * samples + i] = in[i * channels + c];
+    env->ReleaseFloatArrayElements(jData, in, JNI_ABORT);
+
+    NDIlib_audio_frame_v2_t a;
+    a.sample_rate = rate;
+    a.no_channels = channels;
+    a.no_samples = samples;
+    a.timecode = NDIlib_send_timecode_synthesize;
+    a.p_data = snd->audio.data();
+    a.channel_stride_in_bytes = samples * (int)sizeof(float);
+    a.p_metadata = nullptr;
+    sapi.audio(snd->s, &a);
 }
 
 } // extern "C"

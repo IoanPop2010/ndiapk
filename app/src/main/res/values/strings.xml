@@ -10,4 +10,6 @@
     <string name="invalid_ip">IP invalid</string>
     <string name="empty">Nicio sursă găsită.\n\nVerifică dacă telefonul e pe aceeași rețea Wi-Fi sau adaugă manual IP-ul calculatorului care trimite NDI.</string>
     <string name="trademark">NDI® is a registered trademark of Vizrt NDI AB. https://ndi.video</string>
+    <string name="camera_name">NDI Camera</string>
+    <string name="open_camera">Cameră NDI</string>
 </resources>

@@ -95,6 +95,9 @@ object NdiHub {
         return result
     }
 
+    /** True if Android's own mDNS browser currently sees a source with this exact NDI name. */
+    fun nsdSees(name: String): Boolean = nsdSources.containsKey(name)
+
     fun manualStatus(): String = synchronized(manualIps) { manualIps.toList() }.joinToString("\n") { ip ->
         val r = manualResults[ip] ?: return@joinToString "$ip: se verifică…"
         val parts = mutableListOf<String>()
