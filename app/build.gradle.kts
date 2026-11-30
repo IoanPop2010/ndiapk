@@ -10,9 +10,15 @@ android {
     defaultConfig {
         applicationId = "ro.ioanpop.ndimonitor"
         minSdk = 24
-        targetSdk = 35
+        targetSdk = 33
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        externalNativeBuild { cmake { cppFlags += "-std=c++17" } }
+    }
+
+    externalNativeBuild {
+        cmake { path = file("src/main/cpp/CMakeLists.txt") }
     }
 
     // Optional private keystore (not committed). Without it the APK is signed with the debug key.

@@ -30,9 +30,15 @@ class MainActivity : AppCompatActivity() {
         "^((25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)$"
     )
 
-    private val listener: (List<String>) -> Unit = { names ->
-        adapter.update(names)
-        status.text = buildStatus(names.size)
+    private lateinit var manualStatus: TextView
+
+    private val listener: () -> Unit = {
+        val list = NdiHub.sources()
+        adapter.update(list)
+        status.text = buildStatus(list.size)
+        val ms = NdiHub.manualStatus()
+        manualStatus.text = ms
+        manualStatus.visibility = if (ms.isEmpty()) View.GONE else View.VISIBLE
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,14 +49,17 @@ class MainActivity : AppCompatActivity() {
         ipInput = findViewById(R.id.ipInput)
         chips = findViewById(R.id.ipChips)
         ipsLabel = findViewById(R.id.ipsLabel)
+        manualStatus = findViewById(R.id.manualStatus)
 
         val list = findViewById<ListView>(R.id.sourceList)
         list.emptyView = findViewById(R.id.emptyView)
         adapter = SourceAdapter()
         list.adapter = adapter
         list.setOnItemClickListener { _, _, pos, _ ->
-            val name = adapter.getItem(pos)
-            startActivity(Intent(this, ViewerActivity::class.java).putExtra(ViewerActivity.EXTRA_SOURCE, name))
+            val src = adapter.getItem(pos)
+            startActivity(Intent(this, ViewerActivity::class.java)
+                .putExtra(ViewerActivity.EXTRA_NAME, src.name)
+                .putExtra(ViewerActivity.EXTRA_URL, src.url))
         }
 
         findViewById<MaterialButton>(R.id.addIpBtn).setOnClickListener { addIp() }
@@ -79,13 +88,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildStatus(count: Int): String {
-        NdiHub.initError?.let { return it }
-        val v = if (NdiHub.ndiVersion.isNotEmpty()) " · ${NdiHub.ndiVersion}" else ""
-        return when (count) {
-            0 -> getString(R.string.searching) + v
-            1 -> "1 sursă găsită$v"
-            else -> "$count surse găsite$v"
+        val first = when (count) {
+            0 -> getString(R.string.searching)
+            1 -> "1 sursă găsită"
+            else -> "$count surse găsite"
         }
+        val ndi = NdiHub.ndiError?.let { "NDI: $it" }
+            ?: NdiHub.ndiVersion.takeIf { it.isNotEmpty() }?.let { "NDI ${it.substringAfterLast(' ')}" }
+            ?: "NDI: se încarcă…"
+        return "$first\nTelefon: ${NdiHub.phoneIp()} · mDNS: ${NdiHub.nsdState} · $ndi"
     }
 
     private fun addIp() {
@@ -121,9 +132,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private inner class SourceAdapter : BaseAdapter() {
-        private var items: List<String> = emptyList()
+        private var items: List<NdiSource> = emptyList()
 
-        fun update(newItems: List<String>) {
+        fun update(newItems: List<NdiSource>) {
             if (newItems != items) { items = newItems; notifyDataSetChanged() }
         }
 
@@ -134,14 +145,10 @@ class MainActivity : AppCompatActivity() {
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val v = convertView ?: LayoutInflater.from(parent.context)
                 .inflate(R.layout.item_source, parent, false)
-            val full = items[position]
-            // NDI names look like "MACHINE (Source name)"
-            val open = full.indexOf(" (")
-            val (machine, src) = if (open > 0 && full.endsWith(")"))
-                full.substring(0, open) to full.substring(open + 2, full.length - 1)
-            else "" to full
-            v.findViewById<TextView>(R.id.sourceName).text = src
-            v.findViewById<TextView>(R.id.machineName).text = machine
+            val src = items[position]
+            v.findViewById<TextView>(R.id.sourceName).text = src.label
+            val sub = listOf(src.machine, src.url, src.origin).filter { it.isNotEmpty() }.joinToString(" · ")
+            v.findViewById<TextView>(R.id.machineName).text = sub
             return v
         }
     }

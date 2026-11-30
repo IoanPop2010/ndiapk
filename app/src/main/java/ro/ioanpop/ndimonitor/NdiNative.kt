@@ -1,0 +1,43 @@
+package ro.ioanpop.ndimonitor
+
+import android.view.Surface
+
+/** JNI bridge to libndi.so (see src/main/cpp/ndibridge.cpp). */
+object NdiNative {
+    const val FRAME_NONE = 0
+    const val FRAME_VIDEO = 1
+    const val FRAME_AUDIO = 2
+    const val FRAME_METADATA = 3
+    const val FRAME_ERROR = 4
+    const val FRAME_STATUS_CHANGE = 100
+
+    private var loadError: String? = null
+    private var loaded = false
+
+    /** Loads libndi and initializes NDI. Returns null on success, otherwise an error text. */
+    @Synchronized
+    fun ensureLoaded(): String? {
+        if (loaded) return null
+        loadError?.let { return it }
+        return try {
+            System.loadLibrary("ndibridge")
+            val err = load()
+            if (err == null) loaded = true else loadError = err
+            err
+        } catch (t: Throwable) {
+            loadError = "Bibliotecă nativă: ${t.message}"
+            loadError
+        }
+    }
+
+    @JvmStatic private external fun load(): String?
+    @JvmStatic external fun version(): String
+    @JvmStatic external fun findCreate(extraIps: String?): Long
+    @JvmStatic external fun findDestroy(handle: Long)
+    @JvmStatic external fun findSources(handle: Long, timeoutMs: Int): Array<String>
+    @JvmStatic external fun recvCreate(name: String?, url: String?, lowBandwidth: Boolean): Long
+    @JvmStatic external fun recvSetSurface(handle: Long, surface: Surface?)
+    @JvmStatic external fun recvDestroy(handle: Long)
+    @JvmStatic external fun recvCapture(handle: Long, timeoutMs: Int, info: IntArray,
+                                        audio: FloatArray?, wantAudio: Boolean): Int
+}

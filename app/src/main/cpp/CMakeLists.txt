@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(ndibridge CXX)
+set(CMAKE_CXX_STANDARD 17)
+add_library(ndibridge SHARED ndibridge.cpp)
+target_include_directories(ndibridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ndibridge android log dl)
