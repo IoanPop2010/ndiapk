@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -133,9 +134,18 @@ void blit(Receiver* r, const NDIlib_video_frame_v2_t& f) {
 extern "C" {
 
 JNIEXPORT jstring JNICALL
-Java_ro_ioanpop_ndimonitor_NdiNative_load(JNIEnv* env, jclass) {
+Java_ro_ioanpop_ndimonitor_NdiNative_load(JNIEnv* env, jclass, jstring jHome, jstring jConfigDir) {
     std::lock_guard<std::mutex> lk(g_init_mutex);
     if (g_ready) return nullptr;
+    // NDI reads ndi-config.v1.json from NDI_CONFIG_DIR (or $HOME/.ndi) at initialization.
+    if (jHome) {
+        const char* c = env->GetStringUTFChars(jHome, nullptr);
+        setenv("HOME", c, 1); env->ReleaseStringUTFChars(jHome, c);
+    }
+    if (jConfigDir) {
+        const char* c = env->GetStringUTFChars(jConfigDir, nullptr);
+        setenv("NDI_CONFIG_DIR", c, 1); env->ReleaseStringUTFChars(jConfigDir, c);
+    }
     void* h = dlopen("libndi.so", RTLD_NOW | RTLD_LOCAL);
     if (!h) {
         const char* e = dlerror();
@@ -375,6 +385,14 @@ Java_ro_ioanpop_ndimonitor_NdiNative_sendSourceName(JNIEnv* env, jclass, jlong h
     if (!snd || !snd->s) return env->NewStringUTF("");
     const NDIlib_source_t* src = sapi.source_name(snd->s);
     return env->NewStringUTF(src && src->p_ndi_name ? src->p_ndi_name : "");
+}
+
+JNIEXPORT jstring JNICALL
+Java_ro_ioanpop_ndimonitor_NdiNative_sendSourceUrl(JNIEnv* env, jclass, jlong h) {
+    auto* snd = (Sender*)(intptr_t)h;
+    if (!snd || !snd->s) return env->NewStringUTF("");
+    const NDIlib_source_t* src = sapi.source_name(snd->s);
+    return env->NewStringUTF(src && src->p_url_address ? src->p_url_address : "");
 }
 
 JNIEXPORT jint JNICALL

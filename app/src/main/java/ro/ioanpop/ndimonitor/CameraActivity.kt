@@ -81,6 +81,7 @@ class CameraActivity : AppCompatActivity() {
     private val sendLock = ReentrantReadWriteLock()
     @Volatile private var sender = 0L
     @Volatile private var fullName = ""
+    @Volatile private var advertInfo = ""
     @Volatile private var streaming = false
     @Volatile private var frN = 30
     @Volatile private var frD = 1
@@ -118,7 +119,7 @@ class CameraActivity : AppCompatActivity() {
         nameBtn = findViewById(R.id.nameBtn)
         preview.scaleType = PreviewView.ScaleType.FIT_CENTER
 
-        sourceName = prefs.getString("name", null) ?: defaultName()
+        sourceName = prefs.getString("name", null)?.takeIf { it != oldDefaultName() } ?: "Camera"
         res1080 = prefs.getBoolean("res1080", true)
         fps = prefs.getInt("fps", 30)
         micOn = prefs.getBoolean("mic", true)
@@ -149,7 +150,8 @@ class CameraActivity : AppCompatActivity() {
         if (ensurePermissions()) onPermissionsReady()
     }
 
-    private fun defaultName(): String =
+    // default used by v1.0.3 (machine name was LOCALHOST then, so the model was put in the source name)
+    private fun oldDefaultName(): String =
         (Build.MODEL ?: "Android").replace(Regex("[^A-Za-z0-9 _-]"), "").trim().ifEmpty { "Android" } + " Camera"
 
     private fun save() {
@@ -329,6 +331,7 @@ class CameraActivity : AppCompatActivity() {
             sender = 0L
         }
         fullName = ""
+        advertInfo = ""
         tally.visibility = View.INVISIBLE
         updateButtons()
         statusText.text = "Oprit · apasă START ca să apară în vMix / Studio Monitor"
@@ -360,7 +363,8 @@ class CameraActivity : AppCompatActivity() {
             val tallyTxt = when { t and 1 != 0 -> " · PROGRAM"; t and 2 != 0 -> " · PREVIEW"; else -> "" }
             statusText.text = "● NDI: ${fullName.ifEmpty { sourceName }}$tallyTxt\n" +
                 "$conns ${if (conns == 1) "conexiune" else "conexiuni"} · " +
-                "${frameW}×${frameH} · ${String.format(java.util.Locale.US, "%.1f", measuredFps)} fps · IP ${NdiHub.phoneIp()}"
+                "${frameW}×${frameH} · ${String.format(java.util.Locale.US, "%.1f", measuredFps)} fps · IP ${NdiHub.phoneIp()}" +
+                (if (advertInfo.isNotEmpty()) "\n$advertInfo" else "")
             ui.postDelayed(this, 500)
         }
     }
@@ -373,13 +377,24 @@ class CameraActivity : AppCompatActivity() {
      * we register it ourselves with NsdManager (same name, same port).
      */
     private fun ensureAdvertised(h: Long) {
-        Thread.sleep(3500)
+        advertInfo = "anunț: se verifică…"
+        val deadline = SystemClock.elapsedRealtime() + 5000
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (!streaming || sender != h) return
+            if (fullName.isNotEmpty() && NdiHub.nsdSees(fullName)) { advertInfo = "anunț: NDI (mDNS)"; return }
+            Thread.sleep(250)
+        }
         if (!streaming || sender != h || fullName.isEmpty()) return
-        if (NdiHub.nsdSees(fullName)) return
-        val port = (5961..5999).firstOrNull { p ->
-            try { Socket().use { it.connect(InetSocketAddress("127.0.0.1", p), 150); true } } catch (_: Throwable) { false }
-        } ?: return
+
+        // Port of the NDI sender: from the SDK if it tells us, otherwise probe locally.
+        val url = sendLock.read { if (sender == h) NdiNative.sendSourceUrl(h) else "" }
+        val port = url.substringAfterLast(':', "").toIntOrNull()
+            ?: (5961..5999).firstOrNull { p ->
+                try { Socket().use { it.connect(InetSocketAddress("127.0.0.1", p), 150); true } } catch (_: Throwable) { false }
+            }
+        if (port == null) { advertInfo = "anunț: indisponibil (adaugă IP-ul manual în vMix)"; return }
         if (!streaming || sender != h) return
+
         val nsd = getSystemService(NSD_SERVICE) as NsdManager
         val info = NsdServiceInfo().apply {
             serviceName = fullName
@@ -387,15 +402,17 @@ class CameraActivity : AppCompatActivity() {
             this.port = port
         }
         val l = object : NsdManager.RegistrationListener {
-            override fun onServiceRegistered(si: NsdServiceInfo) {}
-            override fun onRegistrationFailed(si: NsdServiceInfo, errorCode: Int) {}
+            override fun onServiceRegistered(si: NsdServiceInfo) { advertInfo = "anunț: Android, port $port" }
+            override fun onRegistrationFailed(si: NsdServiceInfo, errorCode: Int) {
+                advertInfo = "anunț: eroare $errorCode (adaugă IP-ul manual în vMix)"
+            }
             override fun onServiceUnregistered(si: NsdServiceInfo) {}
             override fun onUnregistrationFailed(si: NsdServiceInfo, errorCode: Int) {}
         }
         runOnUiThread {
             if (!streaming || sender != h) return@runOnUiThread
             try { nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, l); nsdRegistration = l }
-            catch (_: Throwable) {}
+            catch (t: Throwable) { advertInfo = "anunț: eroare ${t.message}" }
         }
     }
 

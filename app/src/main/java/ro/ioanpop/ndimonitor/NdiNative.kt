@@ -15,6 +15,10 @@ object NdiNative {
     private var loadError: String? = null
     private var loaded = false
 
+    /** Set by NdiApp: app files dir (HOME) and the folder holding ndi-config.v1.json. */
+    @Volatile var homeDir: String? = null
+    @Volatile var configDir: String? = null
+
     /** Loads libndi and initializes NDI. Returns null on success, otherwise an error text. */
     @Synchronized
     fun ensureLoaded(): String? {
@@ -22,7 +26,7 @@ object NdiNative {
         loadError?.let { return it }
         return try {
             System.loadLibrary("ndibridge")
-            val err = load()
+            val err = load(homeDir, configDir)
             if (err == null) loaded = true else loadError = err
             err
         } catch (t: Throwable) {
@@ -31,7 +35,7 @@ object NdiNative {
         }
     }
 
-    @JvmStatic private external fun load(): String?
+    @JvmStatic private external fun load(home: String?, configDir: String?): String?
     @JvmStatic external fun version(): String
     @JvmStatic external fun findCreate(extraIps: String?): Long
     @JvmStatic external fun findDestroy(handle: Long)
@@ -46,6 +50,7 @@ object NdiNative {
     @JvmStatic external fun sendCreate(name: String): Long
     @JvmStatic external fun sendDestroy(handle: Long)
     @JvmStatic external fun sendSourceName(handle: Long): String
+    @JvmStatic external fun sendSourceUrl(handle: Long): String
     @JvmStatic external fun sendConnections(handle: Long): Int
     /** bit0 = program (live), bit1 = preview */
     @JvmStatic external fun sendTally(handle: Long): Int
